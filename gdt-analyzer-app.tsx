@@ -56,23 +56,69 @@ export default function GDTAnalyzer() {
     setError(null);
 
     try {
-      const formData = new FormData();
-      formData.append('file', imageFile);
+      // Convert image to base64
+      const reader = new FileReader();
+      reader.readAsDataURL(imageFile);
+      
+      reader.onload = async () => {
+        try {
+          const base64Data = reader.result.split(',')[1];
+          
+          // Gradio API format
+            const payload = {
+                data: [
+                    {
+                        name: imageFile.name,
+                        data: reader.result   // FULL base64 dengan prefix data:image/...
+                    }
+                ]
+            };
 
-      const response = await fetch(`${backendUrl}/analyze`, {
-        method: 'POST',
-        body: formData,
-      });
+          // Clean URL - remove trailing slash if exists
+          const cleanUrl = backendUrl.replace(/\/$/, '');
+          const apiUrl = `${cleanUrl}/api/analyze`;
 
-      if (!response.ok) {
-        throw new Error(`Backend error: ${response.status}`);
-      }
+          console.log('Calling API:', apiUrl);
 
-      const data = await response.json();
-      setResults(data);
+          const response = await fetch(apiUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(payload)
+          });
+
+          if (!response.ok) {
+            throw new Error(`Backend error: ${response.status} - ${response.statusText}`);
+          }
+
+          const data = await response.json();
+          console.log('Response:', data);
+
+          // Gradio returns data in array format
+          if (data.data && data.data.length >= 3) {
+            setResults({
+              detection_summary: data.data[0],
+              analysis: data.data[1],
+              detected_image: data.data[2]?.data || null
+            });
+          } else {
+            throw new Error('Unexpected response format from backend');
+          }
+        } catch (err) {
+          setError(`Analysis failed: ${err.message}. Make sure backend is running!`);
+        } finally {
+          setAnalyzing(false);
+        }
+      };
+
+      reader.onerror = () => {
+        setError('Failed to read image file');
+        setAnalyzing(false);
+      };
+
     } catch (err) {
-      setError(`Analysis failed: ${err.message}. Make sure your Colab backend is running!`);
-    } finally {
+      setError(`Analysis failed: ${err.message}`);
       setAnalyzing(false);
     }
   };
@@ -130,18 +176,21 @@ Generated: ${new Date().toLocaleString()}
               <h3 className="text-white font-semibold mb-2">Backend Configuration</h3>
               <input
                 type="text"
-                placeholder="https://xxxx-xx-xx-xx-xx.ngrok-free.app"
+                placeholder="https://xxxxx.gradio.live"
                 value={backendUrl}
                 onChange={(e) => setBackendUrl(e.target.value)}
                 className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-400"
               />
               <p className="text-xs text-gray-300 mt-2">
-                💡 Paste your Gradio/ngrok URL from Google Colab here
+                💡 Paste your Gradio URL here (copy exactly from Colab output)
+              </p>
+              <p className="text-xs text-yellow-300 mt-1">
+                ⚠️ Format: https://xxxxx.gradio.live (NO trailing slash)
               </p>
               {backendUrl && (
                 <div className="mt-2 flex items-center gap-2 text-green-400 text-sm">
                   <CheckCircle className="w-4 h-4" />
-                  Backend configured
+                  Backend configured: {backendUrl}/api/analyze
                 </div>
               )}
             </div>
@@ -174,7 +223,7 @@ Generated: ${new Date().toLocaleString()}
                   Drop your engineering drawing here
                 </p>
                 <p className="text-blue-200 text-sm">
-                  or click to browse (PNG, JPG, PDF)
+                  or click to browse (PNG, JPG)
                 </p>
               </label>
             </div>
@@ -197,7 +246,7 @@ Generated: ${new Date().toLocaleString()}
               {analyzing ? (
                 <>
                   <Loader className="w-5 h-5 animate-spin" />
-                  Analyzing...
+                  Analyzing... (may take 30-60 seconds)
                 </>
               ) : (
                 <>
@@ -211,7 +260,7 @@ Generated: ${new Date().toLocaleString()}
               <div className="mt-3 p-3 bg-yellow-500/20 border border-yellow-500/30 rounded-lg">
                 <p className="text-yellow-200 text-sm flex items-center gap-2">
                   <AlertCircle className="w-4 h-4" />
-                  Configure backend URL first (click gear icon)
+                  Configure backend URL first (click gear icon ⚙️)
                 </p>
               </div>
             )}
@@ -226,9 +275,9 @@ Generated: ${new Date().toLocaleString()}
 
             {error && (
               <div className="p-4 bg-red-500/20 border border-red-500/30 rounded-lg mb-4">
-                <p className="text-red-200 flex items-center gap-2">
-                  <AlertCircle className="w-5 h-5" />
-                  {error}
+                <p className="text-red-200 flex items-start gap-2">
+                  <AlertCircle className="w-5 h-5 mt-0.5 flex-shrink-0" />
+                  <span className="text-sm">{error}</span>
                 </p>
               </div>
             )}
@@ -260,7 +309,7 @@ Generated: ${new Date().toLocaleString()}
                       Annotated Drawing
                     </h3>
                     <img
-                      src={`data:image/jpeg;base64,${results.detected_image}`}
+                      src={results.detected_image}
                       alt="Detected"
                       className="w-full rounded-lg border border-white/20"
                     />
@@ -292,13 +341,14 @@ Generated: ${new Date().toLocaleString()}
 
         {/* Instructions */}
         <div className="mt-6 bg-white/10 backdrop-blur-md rounded-2xl p-6 border border-white/20">
-          <h3 className="text-xl font-bold text-white mb-3">📚 Setup Instructions</h3>
-          <div className="space-y-2 text-blue-100">
-            <p><strong>Step 1:</strong> Open your Google Colab notebook with the backend code</p>
-            <p><strong>Step 2:</strong> Run all cells to start the Gradio interface</p>
-            <p><strong>Step 3:</strong> Copy the public URL (ngrok or gradio link)</p>
-            <p><strong>Step 4:</strong> Click the gear icon ⚙️ above and paste the URL</p>
-            <p><strong>Step 5:</strong> Upload your engineering drawing and analyze!</p>
+          <h3 className="text-xl font-bold text-white mb-3">📚 Quick Setup Guide</h3>
+          <div className="space-y-2 text-blue-100 text-sm">
+            <p><strong>Step 1:</strong> Run the fixed backend code in Google Colab</p>
+            <p><strong>Step 2:</strong> Wait for "Running on public URL:" message</p>
+            <p><strong>Step 3:</strong> Copy the URL (format: https://xxxxx.gradio.live)</p>
+            <p><strong>Step 4:</strong> Click gear icon ⚙️ and paste URL (NO trailing slash!)</p>
+            <p><strong>Step 5:</strong> Upload engineering drawing and click Analyze!</p>
+            <p className="text-yellow-300 pt-2"><strong>⏱️ Note:</strong> First analysis may take 30-60 seconds (model loading)</p>
           </div>
         </div>
       </div>
